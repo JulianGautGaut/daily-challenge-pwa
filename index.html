@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Daily Challenge</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #0f172a; --card: #1e293b; --border: #334155;
+      --text: #f8fafc; --muted: #94a3b8; --accent: #10b981;
+      --accent-hover: #059669; --warn: #f59e0b; --danger: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); min-height: 100vh; padding-bottom: 84px; }
+    header { padding: 20px 20px 10px; display: flex; justify-content: space-between; align-items: center; max-width: 520px; margin: 0 auto; }
+    header h1 { font-size: 1.25rem; font-weight: 700; }
+    .streak-badge { background: rgba(245, 158, 11, 0.15); color: var(--warn); border: 1px solid rgba(245, 158, 11, 0.35); padding: 6px 12px; border-radius: 999px; font-weight: 700; font-size: 0.9rem; }
+    main { max-width: 520px; margin: 0 auto; padding: 12px 20px; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 20px; margin-bottom: 16px; }
+    .tag { display: inline-block; font-size: 0.75rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 10px; border-radius: 999px; background: rgba(16, 185, 129, 0.15); color: var(--accent); margin-bottom: 12px; }
+    .challenge-title { font-size: 1.25rem; line-height: 1.45; font-weight: 600; margin-bottom: 16px; }
+    textarea, input, select { width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 0.95rem; margin-bottom: 12px; }
+    textarea { min-height: 90px; resize: vertical; }
+    .btn-row { display: flex; gap: 10px; }
+    button { border: none; border-radius: 10px; padding: 12px 16px; font-weight: 600; font-size: 0.95rem; cursor: pointer; transition: 0.15s; }
+    .btn-primary { background: var(--accent); color: #052e16; flex: 1; }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-secondary { background: #334155; color: var(--text); }
+    .btn-danger { background: rgba(239, 68, 68, 0.15); color: var(--danger); padding: 6px 10px; font-size: 0.8rem; }
+    .done-banner { background: rgba(16, 185, 129, 0.15); border: 1px solid var(--accent); color: var(--accent); padding: 12px; border-radius: 10px; text-align: center; font-weight: 600; margin-bottom: 12px; }
+    .notif-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 0.85rem; color: var(--muted); }
+    /* Calendrier */
+    .cal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+    .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; text-align: center; }
+    .cal-dow { font-size: 0.75rem; color: var(--muted); padding-bottom: 4px; }
+    .cal-day { aspect-ratio: 1; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 0.85rem; background: var(--bg); border: 1px solid transparent; cursor: pointer; }
+    .cal-day.empty { background: transparent; cursor: default; }
+    .cal-day.done { background: rgba(16, 185, 129, 0.25); border-color: var(--accent); color: #fff; font-weight: 700; }
+    .cal-day.pending { background: rgba(245, 158, 11, 0.15); border-color: var(--warn); }
+    .cal-day.selected { outline: 2px solid #fff; }
+    /* Banque */
+    .pool-item { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    .pool-item:last-child { border-bottom: none; }
+    .pool-cat { font-size: 0.72rem; color: var(--accent); font-weight: 600; margin-bottom: 3px; }
+    .pool-text { font-size: 0.9rem; line-height: 1.35; }
+    /* Navigation basse */
+    nav { position: fixed; bottom: 0; left: 0; right: 0; background: #1e293b; border-top: 1px solid var(--border); display: flex; justify-content: space-around; padding: 10px 0 calc(10px + env(safe-area-inset-bottom)); }
+    nav button { background: transparent; color: var(--muted); font-size: 0.8rem; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 16px; }
+    nav button.active { color: var(--accent); }
+    .muted { color: var(--muted); font-size: 0.85rem; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>⚡ Daily Challenge</h1>
+  <div class="streak-badge" id="streakBadge">🔥 0 jour</div>
+</header>
+
+<main>
+  <!-- VUE 1 : AUJOURD'HUI -->
+  <section id="view-today" class="view active">
+    <div class="card" id="todayCard">
+      <div class="muted">Chargement du défi du jour...</div>
+    </div>
+
+    <div class="card notif-bar">
+      <span id="notifStatus">Notif quotidienne à 8h30</span>
+      <button class="btn-secondary" id="notifBtn" onclick="enablePush()">Activer</button>
+    </div>
+  </section>
+
+  <!-- VUE 2 : CALENDRIER -->
+  <section id="view-calendar" class="view">
+    <div class="card">
+      <div class="cal-header">
+        <button class="btn-secondary" onclick="changeMonth(-1)">←</button>
+        <strong id="calTitle"></strong>
+        <button class="btn-secondary" onclick="changeMonth(1)">→</button>
+      </div>
+      <div class="cal-grid" id="calGrid"></div>
+    </div>
+    <div class="card" id="calDetail">
+      <div class="muted">Clique sur une date du calendrier pour revoir le défi et ta note.</div>
+    </div>
+  </section>
+
+  <!-- VUE 3 : BANQUE DE DÉFIS -->
+  <section id="view-pool" class="view">
+    <div class="card">
+      <h3 style="margin-bottom:12px; font-size:1rem;">Ajouter un défi</h3>
+      <select id="newCat">
+        <option>Sport & Énergie</option>
+        <option>Social</option>
+        <option>Lecture & Culture</option>
+        <option>Créativité</option>
+        <option>Audace</option>
+      </select>
+      <input type="text" id="newTitle" placeholder="Ex. Faire 20 min de méditation..." />
+      <button class="btn-primary" style="width:100%" onclick="addChallenge()">Ajouter à ma banque</button>
+    </div>
+    <div class="card">
+      <h3 style="margin-bottom:8px; font-size:1rem;">Mes défis (<span id="poolCount">0</span>)</h3>
+      <div id="poolList"></div>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button class="active" onclick="switchTab('today', this)"><span>🎯</span>Aujourd'hui</button>
+  <button onclick="switchTab('calendar', this)"><span>📅</span>Calendrier</button>
+  <button onclick="switchTab('pool', this)"><span>📝</span>Banque</button>
+</nav>
+
+<script>
+  // === REMPLACE CES 3 VALEURS PAR TES CLÉS PUBLIQUES ===
+  const SUPABASE_URL = '[https://tqprmeeamrglagiyhbnh.supabase.co](https://tqprmeeamrglagiyhbnh.supabase.co)';
+  const SUPABASE_KEY = 'tsb_secret_VYpxPTJeVFlXPaqU8J-W2g_c_GQbM5R';
+  const VAPID_PUBLIC_KEY = 'BDLWFZDixWjBm2z-wqU0BafrfY2QKACBPc3zrR14Oy1cqjTKD1uDYVBbtJRG2cRKNZr57alypRHSru8vSMFaeqQ';
+  // ====================================================
+
+  const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  const todayStr = new Date().toLocaleDateString('sv-SE');
+  let logsMap = {};
+  let todayLog = null;
+  let calDate = new Date();
+  let selectedDate = null;
+
+  async function init() {
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(console.error);
+    }
+    if (Notification.permission === 'granted') {
+      document.getElementById('notifStatus').textContent = '✅ Notifications activées (8h30)';
+      document.getElementById('notifBtn').textContent = 'Resynchroniser';
+    }
+    await loadAllLogs();
+    await ensureTodayChallenge();
+    renderToday();
+    renderStreak();
+    renderCalendar();
+    loadPool();
+  }
+
+  async function loadAllLogs() {
+    const { data } = await db.from('daily_logs').select('*').order('challenge_date', { ascending: false });
+    logsMap = {};
+    (data || []).forEach(row => { logsMap[row.challenge_date] = row; });
+    todayLog = logsMap[todayStr] || null;
+  }
+
+  async function pickRandomFromPool(excludeId = null) {
+    const { data: pool } = await db.from('challenge_pool').select('*').eq('active', true);
+    if (!pool || pool.length === 0) return null;
+    const recentIds = Object.values(logsMap).slice(0, 14).map(l => l.challenge_id);
+    let candidates = pool.filter(c => c.id !== excludeId && !recentIds.includes(c.id));
+    if (candidates.length === 0) candidates = pool.filter(c => c.id !== excludeId);
+    if (candidates.length === 0) candidates = pool;
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+
+  async function ensureTodayChallenge() {
+    if (todayLog) return;
+    const picked = await pickRandomFromPool();
+    if (!picked) return;
+    const { data } = await db.from('daily_logs').insert({
+      challenge_date: todayStr,
+      challenge_id: picked.id,
+      title: picked.title,
+      category: picked.category,
+      status: 'pending',
+      note: ''
+    }).select().single();
+    if (data) { todayLog = data; logsMap[todayStr] = data; }
+  }
+
+  function renderToday() {
+    const el = document.getElementById('todayCard');
+    if (!todayLog) {
+      el.innerHTML = '<div class="muted">Ajoute des défis dans l’onglet Banque pour commencer.</div>';
+      return;
+    }
+    const isDone = todayLog.status === 'done';
+    el.innerHTML = `
+      <span class="tag">${todayLog.category}</span>
+      <div class="challenge-title">${todayLog.title}</div>
+      ${isDone ? '<div class="done-banner">✅ Défi validé pour aujourd’hui !</div>' : ''}
+      <textarea id="todayNote" placeholder="Note ce que tu as fait, comment ça s'est passé...">${todayLog.note || ''}</textarea>
+      <div class="btn-row">
+        <button class="btn-primary" onclick="saveToday(true)">${isDone ? 'Mettre à jour la note' : 'Valider le défi'}</button>
+        ${!isDone ? '<button class="btn-secondary" onclick="swapToday()">Changer</button>' : ''}
+      </div>
+    `;
+  }
+
+  async function saveToday(markDone) {
+    const note = document.getElementById('todayNote').value.trim();
+    const update = { note };
+    if (markDone) {
+      update.status = 'done';
+      update.completed_at = new Date().toISOString();
+    }
+    const { data } = await db.from('daily_logs').update(update).eq('id', todayLog.id).select().single();
+    if (data) {
+      todayLog = data;
+      logsMap[todayStr] = data;
+      renderToday();
+      renderStreak();
+      renderCalendar();
+    }
+  }
+
+  async function swapToday() {
+    const picked = await pickRandomFromPool(todayLog.challenge_id);
+    if (!picked) return;
+    const { data } = await db.from('daily_logs').update({
+      challenge_id: picked.id, title: picked.title, category: picked.category
+    }).eq('id', todayLog.id).select().single();
+    if (data) { todayLog = data; logsMap[todayStr] = data; renderToday(); }
+  }
+
+  function renderStreak() {
+    let streak = 0;
+    let d = new Date();
+    const todayDone = logsMap[todayStr]?.status === 'done';
+    if (!todayDone) d.setDate(d.getDate() - 1);
+    while (true) {
+      const key = d.toLocaleDateString('sv-SE');
+      if (logsMap[key]?.status === 'done') {
+        streak++;
+        d.setDate(d.getDate() - 1);
+      } else break;
+    }
+    document.getElementById('streakBadge').textContent = `🔥 ${streak} jour${streak > 1 ? 's' : ''}`;
+  }
+
+  function changeMonth(delta) {
+    calDate.setMonth(calDate.getMonth() + delta);
+    renderCalendar();
+  }
+
+  function renderCalendar() {
+    const year = calDate.getFullYear(), month = calDate.getMonth();
+    const monthName = calDate.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
+    document.getElementById('calTitle').textContent = monthName.charAt(0).toUpperCase() + monthName.slice(1);
+    const firstDay = (new Date(year, month, 1).getDay() + 6) % 7;
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const grid = document.getElementById('calGrid');
+    grid.innerHTML = ['L','M','M','J','V','S','D'].map(d => `<div class="cal-dow">${d}</div>`).join('');
+    for (let i = 0; i < firstDay; i++) grid.innerHTML += '<div class="cal-day empty"></div>';
+    for (let day = 1; day <= daysInMonth; day++) {
+      const key = `${year}-${String(month+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
+      const log = logsMap[key];
+      const cls = ['cal-day', log?.status || '', selectedDate === key ? 'selected' : ''].join(' ');
+      grid.innerHTML += `<div class="${cls}" onclick="showDayDetail('${key}')">${day}</div>`;
+    }
+  }
+
+  function showDayDetail(key) {
+    selectedDate = key;
+    renderCalendar();
+    const log = logsMap[key];
+    const box = document.getElementById('calDetail');
+    const niceDate = new Date(key + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (!log) {
+      box.innerHTML = `<strong>${niceDate}</strong><p class="muted" style="margin-top:8px;">Aucun défi enregistré ce jour-là.</p>`;
+      return;
+    }
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+        <strong>${niceDate}</strong>
+        <span class="tag" style="margin:0">${log.status === 'done' ? '✅ Validé' : '⏳ En cours'}</span>
+      </div>
+      <div class="muted" style="margin-bottom:4px;">${log.category}</div>
+      <div style="font-weight:600; margin-bottom:12px;">${log.title}</div>
+      <textarea id="editNote" placeholder="Ajouter ou modifier ta trace de ce jour...">${log.note || ''}</textarea>
+      <button class="btn-primary" style="width:100%" onclick="saveCalNote('${key}')">Enregistrer la note</button>
+    `;
+  }
+
+  async function saveCalNote(key) {
+    const note = document.getElementById('editNote').value.trim();
+    const { data } = await db.from('daily_logs').update({ note }).eq('challenge_date', key).select().single();
+    if (data) {
+      logsMap[key] = data;
+      if (key === todayStr) { todayLog = data; renderToday(); }
+      alert('Note enregistrée !');
+    }
+  }
+
+  async function loadPool() {
+    const { data } = await db.from('challenge_pool').select('*').eq('active', true).order('id', { ascending: false });
+    const list = data || [];
+    document.getElementById('poolCount').textContent = list.length;
+    document.getElementById('poolList').innerHTML = list.map(c => `
+      <div class="pool-item">
+        <div>
+          <div class="pool-cat">${c.category}</div>
+          <div class="pool-text">${c.title}</div>
+        </div>
+        <button class="btn-danger" onclick="deleteChallenge(${c.id})">✕</button>
+      </div>
+    `).join('');
+  }
+
+  async function addChallenge() {
+    const title = document.getElementById('newTitle').value.trim();
+    const category = document.getElementById('newCat').value;
+    if (!title) return;
+    await db.from('challenge_pool').insert({ title, category, active: true });
+    document.getElementById('newTitle').value = '';
+    loadPool();
+  }
+
+  async function deleteChallenge(id) {
+    if (!confirm('Retirer ce défi de ta banque ?')) return;
+    await db.from('challenge_pool').update({ active: false }).eq('id', id);
+    loadPool();
+  }
+
+  function urlBase64ToUint8Array(base64String) {
+    const padding = '='.repeat((4 - base64String.length % 4) % 4);
+    const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    const raw = atob(base64);
+    return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+  }
+
+  async function enablePush() {
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') return alert('Permission refusée dans le navigateur.');
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY)
+      });
+      const json = sub.toJSON();
+      await db.from('push_subscriptions').upsert({
+        endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth
+      }, { onConflict: 'endpoint' });
+      document.getElementById('notifStatus').textContent = '✅ Notifications activées (8h30)';
+      document.getElementById('notifBtn').textContent = 'OK';
+    } catch (err) {
+      alert('Erreur notif : ' + err.message);
+    }
+  }
+
+  function switchTab(name, btn) {
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    document.getElementById('view-' + name).classList.add('active');
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+  }
+
+  init();
+</script>
+</body>
+</html>
