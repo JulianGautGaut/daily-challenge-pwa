@@ -1,10 +1,21 @@
-name: Daily Challenge 8h30
+name: Daily Challenge 8h30 & Rappel 22h30
 
 on:
   schedule:
-    # 06:22 UTC (8h22 en été) et 07:22 UTC (8h22 en hiver) — le script vérifie qu'il est 8h à Paris
+    # Matin : 06:22 UTC (8h22 été) et 07:22 UTC (8h22 hiver)
     - cron: '22 6,7 * * *'
+    # Soir : 20:22 UTC (22h22 été) et 21:22 UTC (22h22 hiver)
+    - cron: '22 20,21 * * *'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Quel envoi tester ?'
+        required: true
+        default: 'morning'
+        type: choice
+        options:
+          - morning
+          - reminder
 
 jobs:
   send-daily-push:
@@ -21,11 +32,12 @@ jobs:
       - name: Installer les dépendances
         run: npm install --no-save @supabase/supabase-js web-push
 
-      - name: Générer le défi et envoyer la notification
+      - name: Exécuter l'envoi quotidien ou le rappel
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
           VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
           VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
           EVENT_NAME: ${{ github.event_name }}
+          MANUAL_MODE: ${{ inputs.mode || 'morning' }}
         run: node send-daily.js
