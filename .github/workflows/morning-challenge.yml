@@ -1,0 +1,31 @@
+name: Daily Challenge 8h30
+
+on:
+  schedule:
+    # 06:22 UTC (8h22 en été) et 07:22 UTC (8h22 en hiver) — le script vérifie qu'il est 8h à Paris
+    - cron: '22 6,7 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-daily-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer les fichiers du dépôt
+        uses: actions/checkout@v4
+
+      - name: Configurer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Installer les dépendances
+        run: npm install --no-save @supabase/supabase-js web-push
+
+      - name: Générer le défi et envoyer la notification
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          VAPID_PUBLIC_KEY: ${{ secrets.VAPID_PUBLIC_KEY }}
+          VAPID_PRIVATE_KEY: ${{ secrets.VAPID_PRIVATE_KEY }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: node send-daily.js
