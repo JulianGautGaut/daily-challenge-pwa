@@ -6,7 +6,8 @@ const {
   SUPABASE_SECRET_KEY,
   VAPID_PUBLIC_KEY,
   VAPID_PRIVATE_KEY,
-  EVENT_NAME
+  EVENT_NAME,
+  MANUAL_MODE
 } = process.env;
 
 if (!SUPABASE_URL || !SUPABASE_SECRET_KEY || !VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
@@ -14,7 +15,6 @@ if (!SUPABASE_URL || !SUPABASE_SECRET_KEY || !VAPID_PUBLIC_KEY || !VAPID_PRIVATE
   process.exit(1);
 }
 
-// Vérifie l'heure à Paris pour gérer automatiquement l'heure d'été et d'hiver
 const now = new Date();
 const parisHour = Number(
   new Intl.DateTimeFormat('en-GB', {
@@ -24,9 +24,17 @@ const parisHour = Number(
   }).format(now)
 );
 
-if (EVENT_NAME === 'schedule' && parisHour !== 8) {
-  console.log(`Il est ${parisHour}h à Paris (pas 8h). Envoi ignoré.`);
-  process.exit(0);
+// Détermine s'il s'agit de l'envoi du matin (8h) ou du rappel du soir (22h)
+let mode = MANUAL_MODE || 'morning';
+if (EVENT_NAME === 'schedule') {
+  if (parisHour === 8) {
+    mode = 'morning';
+  } else if (parisHour === 22) {
+    mode = 'reminder';
+  } else {
+    console.log(`Il est ${parisHour}h à Paris (ni 8h ni 22h). Envoi ignoré.`);
+    process.exit(0);
+  }
 }
 
 const parisDate = new Intl.DateTimeFormat('sv-SE', {
@@ -36,8 +44,43 @@ const parisDate = new Intl.DateTimeFormat('sv-SE', {
 const db = createClient(SUPABASE_URL, SUPABASE_SECRET_KEY);
 webpush.setVapidDetails('mailto:daily@example.com', VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 
+async function sendPushToAll(payloadObj) {
+  const { data: subs, error: subErr } = await db
+    .from('push_subscriptions')
+    .select('*');
+
+  if (subErr) throw subErr;
+  if (!subs || subs.length === 0) {
+    console.log('Aucun appareil trouvé dans push_subscriptions.');
+    return;
+  }
+
+  const payload = JSON.stringify(payloadObj);
+  let sentCount = 0;
+
+  for (const sub of subs) {
+    try {
+      await webpush.sendNotification(
+        {
+          endpoint: sub.endpoint,
+          keys: { p256dh: sub.p256dh, auth: sub.auth }
+        },
+        payload
+      );
+      sentCount++;
+    } catch (err) {
+      console.error('Erreur envoi push :', err.statusCode, err.body || err.message);
+      if (err.statusCode === 404 || err.statusCode === 410) {
+        await db.from('push_subscriptions').delete().eq('id', sub.id);
+        console.log(`Abonnement expiré supprimé (id=${sub.id}).`);
+      }
+    }
+  }
+
+  console.log(`Terminé (${mode}) : ${sentCount}/${subs.length} notification(s) envoyée(s).`);
+}
+
 async function main() {
-  // 1. Récupère ou crée le défi du jour (date de Paris)
   let { data: todayLog, error: logErr } = await db
     .from('daily_logs')
     .select('*')
@@ -46,6 +89,25 @@ async function main() {
 
   if (logErr) throw logErr;
 
+  // MODE RAPPEL (22h30) : envoie uniquement si le défi est encore "pending"
+  if (mode === 'reminder') {
+    if (!todayLog) {
+      console.log(`Aucun défi trouvé pour ${parisDate}. Rappel ignoré.`);
+      return;
+    }
+    if (todayLog.status !== 'pending') {
+      console.log(`Défi du ${parisDate} déjà complété (${todayLog.status}). Aucun rappel envoyé.`);
+      return;
+    }
+
+    await sendPushToAll({
+      title: '🌙 Rappel · Défi du jour',
+      body: `Tu n'as pas encore noté ton défi : "${todayLog.title}". Pense à le compléter !`
+    });
+    return;
+  }
+
+  // MODE MATIN (8h30) : crée le défi s'il n'existe pas encore et envoie la notif
   if (!todayLog) {
     const { data: pool, error: poolErr } = await db
       .from('challenge_pool')
@@ -90,43 +152,10 @@ async function main() {
     console.log(`Défi déjà présent pour ${parisDate} : ${todayLog.title}`);
   }
 
-  // 2. Envoie la notification à tous les appareils enregistrés
-  const { data: subs, error: subErr } = await db
-    .from('push_subscriptions')
-    .select('*');
-
-  if (subErr) throw subErr;
-  if (!subs || subs.length === 0) {
-    console.log('Aucun appareil trouvé dans push_subscriptions.');
-    return;
-  }
-
-  const payload = JSON.stringify({
+  await sendPushToAll({
     title: `⚡ Défi du jour · ${todayLog.category}`,
     body: todayLog.title
   });
-
-  let sentCount = 0;
-  for (const sub of subs) {
-    try {
-      await webpush.sendNotification(
-        {
-          endpoint: sub.endpoint,
-          keys: { p256dh: sub.p256dh, auth: sub.auth }
-        },
-        payload
-      );
-      sentCount++;
-    } catch (err) {
-      console.error('Erreur envoi push :', err.statusCode, err.body || err.message);
-      if (err.statusCode === 404 || err.statusCode === 410) {
-        await db.from('push_subscriptions').delete().eq('id', sub.id);
-        console.log(`Abonnement expiré supprimé (id=${sub.id}).`);
-      }
-    }
-  }
-
-  console.log(`Terminé : ${sentCount}/${subs.length} notification(s) envoyée(s).`);
 }
 
 main().catch((err) => {
