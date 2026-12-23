@@ -33,6 +33,10 @@
     .btn-secondary { background: #334155; color: var(--text); }
     .btn-danger { background: rgba(239, 68, 68, 0.15); color: var(--danger); padding: 6px 10px; font-size: 0.8rem; }
     .done-banner { background: rgba(16, 185, 129, 0.15); border: 1px solid var(--accent); color: var(--accent); padding: 12px; border-radius: 10px; text-align: center; font-weight: 600; margin-bottom: 12px; }
+    .alt-box { background: var(--bg); border: 1px dashed var(--border); border-radius: 12px; padding: 12px 14px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .alt-label { font-size: 0.72rem; color: var(--warn); font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; margin-bottom: 3px; }
+    .alt-text { font-size: 0.88rem; color: var(--muted); line-height: 1.35; }
+    .btn-switch { background: #334155; color: var(--text); padding: 8px 12px; font-size: 0.8rem; white-space: nowrap; }
     .notif-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 0.85rem; color: var(--muted); }
     /* Calendrier */
     .cal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
@@ -70,7 +74,7 @@
     </div>
 
     <div class="card notif-bar">
-      <span id="notifStatus">Notif quotidienne à 8h30</span>
+      <span id="notifStatus">Notifs : 8h30 & rappel 22h30</span>
       <button class="btn-secondary" id="notifBtn" onclick="enablePush()">Activer</button>
     </div>
   </section>
@@ -118,11 +122,11 @@
 </nav>
 
 <script>
-  // === REMPLACE CES 3 VALEURS PAR TES CLÉS PUBLIQUES ===
+  // === CLÉS PUBLIQUES ===
   const SUPABASE_URL = 'https://tqprmeeamrglagiyhbnh.supabase.co';
   const SUPABASE_KEY = 'sb_publishable_V5yu4Uv7Ea67ZJaAkzrnqQ_VxhtEYnl';
   const VAPID_PUBLIC_KEY = 'BDLWFZDixWjBm2z-wqU0BafrfY2QKACBPc3zrR14Oy1cqjTKD1uDYVBbtJRG2cRKNZr57alypRHSru8vSMFaeqQ';
-  // ====================================================
+  // ======================
 
   const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
   const todayStr = new Date().toLocaleDateString('sv-SE');
@@ -136,7 +140,7 @@
       navigator.serviceWorker.register('./sw.js').catch(console.error);
     }
     if (Notification.permission === 'granted') {
-      document.getElementById('notifStatus').textContent = '✅ Notifications activées (8h30)';
+      document.getElementById('notifStatus').textContent = '✅ Notifs activées (8h30 & 22h30)';
       document.getElementById('notifBtn').textContent = 'Resynchroniser';
     }
     await loadAllLogs();
@@ -154,12 +158,12 @@
     todayLog = logsMap[todayStr] || null;
   }
 
-  async function pickRandomFromPool(excludeId = null) {
+  async function pickRandomFromPool(excludeIds = []) {
     const { data: pool } = await db.from('challenge_pool').select('*').eq('active', true);
     if (!pool || pool.length === 0) return null;
     const recentIds = Object.values(logsMap).slice(0, 14).map(l => l.challenge_id);
-    let candidates = pool.filter(c => c.id !== excludeId && !recentIds.includes(c.id));
-    if (candidates.length === 0) candidates = pool.filter(c => c.id !== excludeId);
+    let candidates = pool.filter(c => !excludeIds.includes(c.id) && !recentIds.includes(c.id));
+    if (candidates.length === 0) candidates = pool.filter(c => !excludeIds.includes(c.id));
     if (candidates.length === 0) candidates = pool;
     return candidates[Math.floor(Math.random() * candidates.length)];
   }
@@ -186,14 +190,31 @@
       return;
     }
     const isDone = todayLog.status === 'done';
+    const hasAlt = Boolean(todayLog.alt_challenge_id);
+
+    const altSection = (!isDone && hasAlt) ? `
+      <div class="alt-box">
+        <div>
+          <div class="alt-label">Autre option dispo (2 max / jour)</div>
+          <div class="alt-text">${todayLog.alt_title}</div>
+        </div>
+        <button class="btn-switch" onclick="switchAlternative()">Choisir</button>
+      </div>
+    ` : '';
+
+    const swapButton = (!isDone && !hasAlt)
+      ? '<button class="btn-secondary" onclick="swapToday()">Passer (1 essai)</button>'
+      : '';
+
     el.innerHTML = `
       <span class="tag">${todayLog.category}</span>
       <div class="challenge-title">${todayLog.title}</div>
       ${isDone ? '<div class="done-banner">✅ Défi validé pour aujourd’hui !</div>' : ''}
+      ${altSection}
       <textarea id="todayNote" placeholder="Note ce que tu as fait, comment ça s'est passé...">${todayLog.note || ''}</textarea>
       <div class="btn-row">
         <button class="btn-primary" onclick="saveToday(true)">${isDone ? 'Mettre à jour la note' : 'Valider le défi'}</button>
-        ${!isDone ? '<button class="btn-secondary" onclick="swapToday()">Changer</button>' : ''}
+        ${swapButton}
       </div>
     `;
   }
@@ -215,13 +236,54 @@
     }
   }
 
+  // Utilisé 1 seule fois par jour : tire une alternative et garde l'ancien défi en option
   async function swapToday() {
-    const picked = await pickRandomFromPool(todayLog.challenge_id);
+    if (todayLog.alt_challenge_id) return;
+    const picked = await pickRandomFromPool([todayLog.challenge_id]);
     if (!picked) return;
-    const { data } = await db.from('daily_logs').update({
-      challenge_id: picked.id, title: picked.title, category: picked.category
+    const { data, error } = await db.from('daily_logs').update({
+      challenge_id: picked.id,
+      title: picked.title,
+      category: picked.category,
+      alt_challenge_id: todayLog.challenge_id,
+      alt_title: todayLog.title,
+      alt_category: todayLog.category
     }).eq('id', todayLog.id).select().single();
-    if (data) { todayLog = data; logsMap[todayStr] = data; renderToday(); }
+
+    if (error) {
+      alert('Erreur lors du changement : ' + error.message);
+      return;
+    }
+    if (data) {
+      todayLog = data;
+      logsMap[todayStr] = data;
+      renderToday();
+    }
+  }
+
+  // Permet de basculer librement entre les 2 défis déjà tirés aujourd'hui
+  async function switchAlternative() {
+    if (!todayLog.alt_challenge_id) return;
+    const currentNote = document.getElementById('todayNote')?.value ?? todayLog.note ?? '';
+    const { data, error } = await db.from('daily_logs').update({
+      challenge_id: todayLog.alt_challenge_id,
+      title: todayLog.alt_title,
+      category: todayLog.alt_category,
+      alt_challenge_id: todayLog.challenge_id,
+      alt_title: todayLog.title,
+      alt_category: todayLog.category,
+      note: currentNote
+    }).eq('id', todayLog.id).select().single();
+
+    if (error) {
+      alert('Erreur lors du basculement : ' + error.message);
+      return;
+    }
+    if (data) {
+      todayLog = data;
+      logsMap[todayStr] = data;
+      renderToday();
+    }
   }
 
   function renderStreak() {
@@ -343,7 +405,7 @@
       await db.from('push_subscriptions').upsert({
         endpoint: json.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth
       }, { onConflict: 'endpoint' });
-      document.getElementById('notifStatus').textContent = '✅ Notifications activées (8h30)';
+      document.getElementById('notifStatus').textContent = '✅ Notifs activées (8h30 & 22h30)';
       document.getElementById('notifBtn').textContent = 'OK';
     } catch (err) {
       alert('Erreur notif : ' + err.message);
